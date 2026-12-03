@@ -29,6 +29,13 @@ python run_conformal_metalearners.py -t "test fracion" -b "List of baselines" \
 ```
 The list of meta-learners baselines is ["X", "DR", "IPW"]. The parameter -s can be set to "A" or "B" to select the synthetic data setup in Section 5.1. The parameter -e designates the dataset type, with three options: "Synthetic", "IHDP" and "NLSM". The number of data points and feature dimensions are ignored in real data experiments. The parameter -q determines if the meta-learners use quantile regression in the base learners (mean regression is used if -q is set to False). Results of experiments are saved in the *figures* and *log* folders.
 
+To reproduce the paper's figures (including the WCP baselines, which need R with the `cfcausal`, `gbm` and `grf` packages, and `rpy2`), place the NLSM files in `data/NLSM/data` and run
+
+```
+for job in A B sweepA sweepB IHDP NLSM; do for group in cm wcp; do python run_paper_experiments.py $job $group; done; done
+python make_paper_figures.py
+```
+
 
 ## Citation
 

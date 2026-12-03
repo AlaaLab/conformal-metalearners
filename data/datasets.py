@@ -92,6 +92,10 @@ def convert(npz_file, scale=None):
             df['ITE'] = df['Y1'] - df['Y0']
             df["CATE"] = mu1_ - mu0_ 
         
+        # factual/counterfactual outcomes on the same (rescaled) scale as Y0, Y1, ITE and CATE
+        df['Y']    = df['T'] * df['Y1'] + (1 - df['T']) * df['Y0']
+        df['Y_cf'] = df['T'] * df['Y0'] + (1 - df['T']) * df['Y1']
+        
         dataframes.append(df)
     
     return dataframes, scales
@@ -118,6 +122,8 @@ def NLSM_data():
         
         df = pd.read_csv(PATH_dir + "/" + nlsm_file)
         df["CATE"] = df["Etau"]
+        # prefix the non-"X" covariates so that .filter(like='X') selects all 11 covariates
+        df = df.rename(columns={c: "X" + c for c in ["schoolid", "S3", "C1", "C2", "C3"]})
 
         dataset.append(df)
 
@@ -226,7 +232,7 @@ def generate_data(n, d, gamma, alpha, nexps, correlated=False, heteroscedastic=T
             df["Y1"]     = Y1.reshape((-1,))
             df["Y0"]     = Y0.reshape((-1,))
             df["CATE"]   = tau - tau_0
-            df["width"]  = np.mean(np.sqrt(2)*(np.sqrt(2)*std)*erfinv(2*(1-(alpha/2))-1) * 2) 
+            df["width"]  = np.mean(np.sqrt(2)*np.sqrt(1 + std)*erfinv(2*(1-(alpha/2))-1) * 2) 
       
             datasets.append(df)
       

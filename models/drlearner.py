@@ -89,7 +89,7 @@ class conformalMetalearner:
     
     else:
 
-      base_args_m    = dict({"n_estimators": n_estimators}) 
+      base_args_m    = dict({"n_estimators": n_estimators_target})
       self.models_m  = [base_learners_dict[self.base_learner](**base_args_m) for _ in range(self.n_folds)] 
 
 
@@ -119,7 +119,7 @@ class conformalMetalearner:
 
     elif metalearner=="X":
 
-      Y_pseudo  = Y_hat_1.reshape((-1, 1)) - Y_hat_0.reshape((-1, 1))
+      Y_pseudo  = W.reshape((-1, 1)) * (Y.reshape((-1, 1)) - Y_hat_0.reshape((-1, 1))) + (1 - W.reshape((-1, 1))) * (Y_hat_1.reshape((-1, 1)) - Y.reshape((-1, 1)))
 
     self.Y_pseudo = Y_pseudo
 
@@ -259,7 +259,7 @@ class conformalMetalearner:
 
         self.oracle_residuals = np.abs(T_hat_DR_calib.reshape((-1,1)) - oracle.reshape((-1,1)),)
 
-    self.offset     = np.sort(self.residuals, axis=0)[int(np.ceil((1-alpha) * (1 + 1/len(W_calib)) * len(W_calib)))]
+    self.offset     = np.sort(self.residuals, axis=0)[int(np.ceil((1-alpha) * (1 + 1/len(W_calib)) * len(W_calib))) - 1]
     self.Y_DR_calib = Y_DR_calib
 
 

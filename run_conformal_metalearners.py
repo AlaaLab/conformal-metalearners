@@ -79,6 +79,11 @@ def run_experiment(alpha=0.1, n=1000, d=10, nexps=10,
         dataset       = IHDP_data()
         oracle_width  = None
     
+    elif experiment_name=="NLSM":
+        
+        dataset       = NLSM_data()
+        oracle_width  = None
+    
     experiments   = dict.fromkeys(baselines)
     
 

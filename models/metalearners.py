@@ -53,7 +53,7 @@ def conformal_metalearner_experiment(df, metalearner="DR", quantile_regression=T
     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
 
     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
-    CATE                   = test_data[['CATE']].values
+    CATE                   = test_data['CATE'].values
 
     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
@@ -107,7 +107,7 @@ def dr_cqr_random_forests(df, alpha):
     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
 
     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
-    CATE                   = test_data[['CATE']].values
+    CATE                   = test_data['CATE'].values
 
     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
@@ -160,7 +160,7 @@ def ipw_cqr_random_forests(df, alpha):
     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
 
     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
-    CATE                   = test_data[['CATE']].values
+    CATE                   = test_data['CATE'].values
 
     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
@@ -215,7 +215,7 @@ def x_cqr_random_forests(df, alpha):
     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
 
     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
-    CATE                   = test_data[['CATE']].values
+    CATE                   = test_data['CATE'].values
 
     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))

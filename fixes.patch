@@ -1,0 +1,445 @@
+diff --git a/README.md b/README.md
+index 00ded83..0f65af3 100644
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,13 @@ python run_conformal_metalearners.py -t "test fracion" -b "List of baselines" \
+ ```
+ The list of meta-learners baselines is ["X", "DR", "IPW"]. The parameter -s can be set to "A" or "B" to select the synthetic data setup in Section 5.1. The parameter -e designates the dataset type, with three options: "Synthetic", "IHDP" and "NLSM". The number of data points and feature dimensions are ignored in real data experiments. The parameter -q determines if the meta-learners use quantile regression in the base learners (mean regression is used if -q is set to False). Results of experiments are saved in the *figures* and *log* folders.
+ 
++To reproduce the paper's figures (including the WCP baselines, which need R with the `cfcausal`, `gbm` and `grf` packages, and `rpy2`), place the NLSM files in `data/NLSM/data` and run
++
++```
++for job in A B sweepA sweepB IHDP NLSM; do for group in cm wcp; do python run_paper_experiments.py $job $group; done; done
++python make_paper_figures.py
++```
++
+ 
+ ## Citation
+ 
+diff --git a/data/datasets.py b/data/datasets.py
+index 4ce7c86..5395caa 100644
+--- a/data/datasets.py
++++ b/data/datasets.py
+@@ -92,6 +92,10 @@ def convert(npz_file, scale=None):
+             df['ITE'] = df['Y1'] - df['Y0']
+             df["CATE"] = mu1_ - mu0_ 
+         
++        # factual/counterfactual outcomes on the same (rescaled) scale as Y0, Y1, ITE and CATE
++        df['Y']    = df['T'] * df['Y1'] + (1 - df['T']) * df['Y0']
++        df['Y_cf'] = df['T'] * df['Y0'] + (1 - df['T']) * df['Y1']
++        
+         dataframes.append(df)
+     
+     return dataframes, scales
+@@ -118,6 +122,8 @@ def NLSM_data():
+         
+         df = pd.read_csv(PATH_dir + "/" + nlsm_file)
+         df["CATE"] = df["Etau"]
++        # prefix the non-"X" covariates so that .filter(like='X') selects all 11 covariates
++        df = df.rename(columns={c: "X" + c for c in ["schoolid", "S3", "C1", "C2", "C3"]})
+ 
+         dataset.append(df)
+ 
+@@ -226,7 +232,7 @@ def generate_data(n, d, gamma, alpha, nexps, correlated=False, heteroscedastic=T
+             df["Y1"]     = Y1.reshape((-1,))
+             df["Y0"]     = Y0.reshape((-1,))
+             df["CATE"]   = tau - tau_0
+-            df["width"]  = np.mean(np.sqrt(2)*(np.sqrt(2)*std)*erfinv(2*(1-(alpha/2))-1) * 2) 
++            df["width"]  = np.mean(np.sqrt(2)*np.sqrt(1 + std)*erfinv(2*(1-(alpha/2))-1) * 2) 
+       
+             datasets.append(df)
+       
+diff --git a/make_paper_figures.py b/make_paper_figures.py
+new file mode 100644
+index 0000000..1eb9ed4
+--- /dev/null
++++ b/make_paper_figures.py
+@@ -0,0 +1,184 @@
++"""Builds the PDF panels of Figures 4-5 from results/ (run_paper_experiments.py) and the rows of Table 3.
++
++Each panel has the same canvas size and axes placement as the corresponding PNG panel in the paper,
++so it can replace it one-to-one in the LaTeX source.
++"""
++import glob, os, pickle
++import numpy as np, scipy.stats
++import matplotlib, matplotlib.ticker
++matplotlib.use("Agg")
++import matplotlib.pyplot as plt
++
++plt.style.use("default")
++plt.rcParams.update({"font.family": "DejaVu Sans",   # as in the original figures
++                     "pdf.fonttype": 42})            # embed TrueType fonts (no Type 3)
++OUT     = "figures_paper"
++METHODS = ["DR", "IPW", "X", "Naive", "Exact", "Inexact"]
++ALPHAS  = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]
++
++# (canvas size in inches, axes rectangle in figure coordinates) measured from the panels in the paper
++GEOM = {
++    "hetero_zeta_1_DR_stoch_dom_NeurIPS": ((1.6305, 1.1761), [0.2238, 0.2557, 0.7131, 0.6545]),
++    "hetero_zeta_1_IPW_stoch_dom_NeurIPS": ((1.3659, 1.1708), [0.0734, 0.2568, 0.8513, 0.6575]),
++    "hetero_zeta_1_X_stoch_dom_NeurIPS": ((1.3659, 1.1708), [0.0734, 0.2568, 0.8513, 0.6575]),
++    "hetero_zeta_0_DR_stoch_dom_NeurIPS": ((1.6305, 1.1761), [0.2238, 0.2557, 0.7131, 0.6545]),
++    "hetero_zeta_0_IPW_stoch_dom_NeurIPS": ((1.4434, 1.1708), [0.1231, 0.2568, 0.8056, 0.6575]),
++    "hetero_zeta_0_X_stoch_dom_NeurIPS": ((1.3659, 1.1708), [0.0734, 0.2568, 0.8513, 0.6575]),
++    "zeta_1_coverage": ((1.8227, 1.3877), [0.1999, 0.0952, 0.7438, 0.8327]),
++    "zeta_1_width": ((1.788, 1.3717), [0.1843, 0.0846, 0.7582, 0.8424]),
++    "zeta_1_pehe": ((1.8227, 1.3583), [0.1999, 0.0756, 0.7438, 0.8507]),
++    "zeta_0_coverage": ((1.9054, 1.5558), [0.1912, 0.193, 0.7115, 0.7427]),
++    "zeta_0_width": ((1.8707, 1.5558), [0.1762, 0.193, 0.7247, 0.7427]),
++    "zeta_0_pehe": ((1.9054, 1.5558), [0.1912, 0.193, 0.7115, 0.7427]),
++    "ihdp_DR_stoch_dom_NeurIPS": ((1.6305, 1.1735), [0.2238, 0.2563, 0.7131, 0.656]),
++    "ihdp_IPW_stoch_dom_NeurIPS": ((1.4765, 1.1694), [0.142, 0.2568, 0.7884, 0.6575]),
++    "ihdp_X_stoch_dom_NeurIPS": ((1.4434, 1.1708), [0.1231, 0.2568, 0.8056, 0.6575]),
++    "nlsm_DR_stoch_dom_NeurIPS": ((1.6305, 1.1761), [0.2238, 0.2557, 0.7131, 0.6545]),
++    "nlsm_IPW_stoch_dom_NeurIPS": ((1.3659, 1.1708), [0.0734, 0.2568, 0.8513, 0.6575]),
++    "nlsm_X_stoch_dom_NeurIPS": ((1.4765, 1.1694), [0.1203, 0.2568, 0.7884, 0.6575]),
++}
++
++# x-axis ranges of the CDF panels (covering ~1st-99th percentiles of the conformity scores)
++XLIMS = {"zeta_1": {"DR": (-4, 4), "IPW": (-7, 4), "X": (-2, 3)},
++         "zeta_0": {"DR": (-4, 4), "IPW": (-5, 4), "X": (-3, 3)},
++         "ihdp":   {"DR": (-5, 7), "IPW": (-15, 15), "X": (-2, 3)},
++         "nlsm":   {"DR": (-4, 4), "IPW": (-5, 5), "X": (-1, 1)}}
++
++# axes rectangles (figure coordinates) of the three box-plot panels, measured from the paper's Figure 4(b)
++BOX_AXES = {"hetero_zeta_1_box_plots_NeurIPS": [[0.0369, 0.1169, 0.2850, 0.8329], [0.3590, 0.1169, 0.2850, 0.8329], [0.6811, 0.1169, 0.2846, 0.8329]],
++            "hetero_zeta_0_box_plots_NeurIPS": [[0.0369, 0.1169, 0.2901, 0.8329], [0.3616, 0.1169, 0.2897, 0.8329], [0.6858, 0.1169, 0.2897, 0.8329]]}
++
++PLOT_PARAMS = [dict(color="b", marker="o", markeredgecolor="white", markersize=5, markeredgewidth=1, linestyle="--"),
++               dict(color="r", marker="v", markeredgecolor="white", markersize=6, markeredgewidth=1, linestyle="--"),
++               dict(color="g", marker="+", markersize=5, alpha=.7),
++               dict(color="purple", marker="o", markeredgecolor="white", markersize=5, markeredgewidth=1, linestyle="--"),
++               dict(color="lightcoral", marker="o", markeredgecolor="white", markersize=5, markeredgewidth=1, linestyle="--"),
++               dict(color="orange", marker="s", markeredgecolor="white", markersize=5, markeredgewidth=1, linestyle="--")]
++
++
++def load(job):
++    """Merge the result chunks of one job: {method: [runs]} or {alpha: {method: [runs]}}."""
++    out = {}
++    for f in sorted(glob.glob(f"results/{job}_*.pkl"), key=lambda f: (f.split("_")[-3], int(f.split("_")[-2]))):
++        res = pickle.load(open(f, "rb"))
++        for k, v in res.items():
++            if isinstance(v, dict):
++                for m, runs in v.items():
++                    out.setdefault(k, {}).setdefault(m, []).extend(runs)
++            elif isinstance(v, list):
++                out.setdefault(k, []).extend(v)
++            else:
++                out[k] = v
++    return out
++
++
++def panel(name):
++    fig = plt.figure(figsize=GEOM[name][0])
++    return fig, fig.add_axes(GEOM[name][1])
++
++
++def cdf_panel(name, runs, xlim, band="minmax"):
++    """Average empirical CDFs of meta-learner (blue) and oracle (red) conformity scores over runs."""
++    x  = np.linspace(xlim[0], xlim[1], 500)
++    fig, ax = panel(name)
++    for k, color in [(0, "b"), (1, "r")]:
++        C = np.array([(r[3][k].reshape((-1, 1)) < x).mean(0) for r in runs])
++        m = C.mean(0)
++        if band == "minmax":
++            lo, hi = C.min(0), C.max(0)
++        else:
++            h = scipy.stats.sem(C, axis=0) * scipy.stats.t.ppf(0.975, len(C) - 1)
++            lo, hi = m - h, m + h
++        ax.plot(x, m, color=color)
++        ax.fill_between(x, lo, hi, alpha=0.1, color=color)
++    ax.set_xlim(*xlim)
++    ax.set_yticks([0, 0.5, 1] if "_DR_" in name else [])
++    ax.tick_params(axis="both", which="major", labelsize=7.5)
++    fig.savefig(f"{OUT}/{name}.pdf")
++    plt.close(fig)
++
++
++def box_plots(name, res, oracle_width, ticks, alpha=0.1):
++    data = [[[r[j] for r in res[m]] for m in METHODS] for j in range(3)]
++    fig  = plt.figure(figsize=(6.25, 3))
++    axes = [fig.add_axes(rect) for rect in BOX_AXES[name]]
++    for ax, d, title in zip(axes, data, ["Coverage", "Average Length", "PEHE"]):
++        ax.boxplot(d, boxprops=dict(linestyle='-', linewidth=1, color="black", facecolor='lightyellow'),
++                   medianprops=dict(linestyle='-', linewidth=.9, color='red'),
++                   meanprops=dict(marker='o', markersize=4.5, markeredgecolor='black', markerfacecolor='white'),
++                   showmeans=True, meanline=False, showcaps=True, showbox=True, showfliers=True, notch=False,
++                   patch_artist=True, widths=0.5, vert=False,
++                   flierprops={'marker': 'o', 'markersize': 2, 'markerfacecolor': 'black', 'color': 'lightgray'})
++        ax.set_xticks(ticks[title])
++        ax.tick_params(axis='both', which='major', labelsize=7.5)
++        if title == "Coverage":
++            ax.set_xlim(0, 1.1)
++            ax.axvline(x=1 - alpha, color='red', linewidth=3, alpha=0.25)
++        elif title == "Average Length":
++            ax.axvline(x=oracle_width, color='blue', linewidth=3, alpha=0.25)
++        ax.set_yticks([])
++    fig.savefig(f"{OUT}/{name}.pdf", transparent=True)
++    plt.close(fig)
++
++
++def sweep_panel(name, res, metric, xticks):
++    j = {"Coverage": 0, "Width": 1, "PEHE": 2}[metric]
++    fig, ax = panel(name)
++    for m, params in zip(METHODS, PLOT_PARAMS):
++        ax.plot(1 - np.array(ALPHAS), [np.mean([r[j] for r in res[a][m]]) for a in ALPHAS], **params)
++    if metric == "Coverage":
++        ax.plot(1 - np.array(ALPHAS), 1 - np.array(ALPHAS), linestyle="--", linewidth=2, color="black")
++        ax.set_yticks([0, 0.5, 1])
++    elif metric == "PEHE":    # one-decimal ticks, so the labels fit the panel's original label space
++        ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=5, steps=[1, 2, 5, 10]))
++    ax.set_xticks([0, 0.5, 1] if xticks else [])
++    ax.tick_params(axis='both', which='major', labelsize=7.5)
++    fig.savefig(f"{OUT}/{name}.pdf", transparent=True)   # panels overlap in the composite figure
++    plt.close(fig)
++
++
++def table3_rows(ihdp, nlsm):
++    def cell(v, gray=False, bold=False):
++        fmt = lambda x: f"{x:.2f}" if abs(x) < 10 else (f"{x:.1f}" if abs(x) < 100 else f"{x:.0f}")
++        s = f"{fmt(np.mean(v))} ({fmt(scipy.stats.sem(v) * scipy.stats.t.ppf(0.975, len(v) - 1))})"
++        return r"\textcolor{gray}{" + s + "}" if gray else (r"\textbf{" + s + "}" if bold else s)
++    stats = {}
++    for ds, res in [("IHDP", ihdp), ("NLSM", nlsm)]:
++        cov   = {m: np.mean([r[0] for r in res[m]]) for m in METHODS}
++        valid = [m for m in METHODS if cov[m] >= 0.895]
++        best_len  = min(valid, key=lambda m: np.mean([r[1] for r in res[m]]))
++        best_rmse = min(METHODS, key=lambda m: np.mean([r[2] for r in res[m]]))
++        stats[ds] = {m: [cell([r[0] for r in res[m]], gray=m not in valid),
++                         cell([r[1] for r in res[m]], bold=m == best_len),
++                         cell([r[2] for r in res[m]], bold=m == best_rmse)] for m in METHODS}
++    names = {"Naive": r"Na\"{i}ve", "Exact": "Exact", "Inexact": "Inexact", "X": "X", "IPW": "IPW", "DR": "DR"}
++    rows  = [names[m] + " & " + " & ".join(stats["IHDP"][m] + stats["NLSM"][m]) + r" \\"
++             for m in ["Naive", "Exact", "Inexact", "X", "IPW", "DR"]]
++    return "\n".join(rows[:3] + [r"\midrule"] + rows[3:]) + "\n"
++
++
++if __name__ == "__main__":
++    os.makedirs(OUT, exist_ok=True)
++
++    # Figure 4(a)-(b): Setup A (zeta_1, gamma=1) and Setup B (zeta_0, gamma=0)
++    for job, tag in [("A", "zeta_1"), ("B", "zeta_0")]:
++        res = load(job)
++        for m in ["DR", "IPW", "X"]:
++            cdf_panel(f"hetero_{tag}_{m}_stoch_dom_NeurIPS", res[m], XLIMS[tag][m])
++        rmse = np.concatenate([[r[2] for r in res[m]] for m in METHODS])
++        box_plots(f"hetero_{tag}_box_plots_NeurIPS", res, res["oracle_width"],
++                  {"Coverage": [0, 0.5, 1], "Average Length": [0, 5, 10, 15],
++                   "PEHE": [0, 0.5, 1] if rmse.max() < 1.05 else np.arange(0.5, rmse.max() + 0.25, 0.5)})
++
++    # Figure 4(c): coverage sweeps (Setup A without x tick labels, as in the paper)
++    for job, tag, xticks in [("sweepA", "zeta_1", False), ("sweepB", "zeta_0", True)]:
++        res = load(job)
++        for metric, suffix in [("Coverage", "coverage"), ("Width", "width"), ("PEHE", "pehe")]:
++            sweep_panel(f"{tag}_{suffix}", res, metric, xticks)
++
++    # Figure 5 and Table 3: IHDP / NLSM
++    ihdp, nlsm = load("IHDP"), load("NLSM")
++    for ds, res in [("ihdp", ihdp), ("nlsm", nlsm)]:
++        for m in ["DR", "IPW", "X"]:
++            cdf_panel(f"{ds}_{m}_stoch_dom_NeurIPS", res[m], XLIMS[ds][m], band="ci")
++    open(f"{OUT}/table3_rows.tex", "w").write(table3_rows(ihdp, nlsm))
+diff --git a/models/drlearner.py b/models/drlearner.py
+index a0dadb4..a80232b 100644
+--- a/models/drlearner.py
++++ b/models/drlearner.py
+@@ -89,7 +89,7 @@ class conformalMetalearner:
+     
+     else:
+ 
+-      base_args_m    = dict({"n_estimators": n_estimators}) 
++      base_args_m    = dict({"n_estimators": n_estimators_target})
+       self.models_m  = [base_learners_dict[self.base_learner](**base_args_m) for _ in range(self.n_folds)] 
+ 
+ 
+@@ -119,7 +119,7 @@ class conformalMetalearner:
+ 
+     elif metalearner=="X":
+ 
+-      Y_pseudo  = Y_hat_1.reshape((-1, 1)) - Y_hat_0.reshape((-1, 1))
++      Y_pseudo  = W.reshape((-1, 1)) * (Y.reshape((-1, 1)) - Y_hat_0.reshape((-1, 1))) + (1 - W.reshape((-1, 1))) * (Y_hat_1.reshape((-1, 1)) - Y.reshape((-1, 1)))
+ 
+     self.Y_pseudo = Y_pseudo
+ 
+@@ -259,7 +259,7 @@ class conformalMetalearner:
+ 
+         self.oracle_residuals = np.abs(T_hat_DR_calib.reshape((-1,1)) - oracle.reshape((-1,1)),)
+ 
+-    self.offset     = np.sort(self.residuals, axis=0)[int(np.ceil((1-alpha) * (1 + 1/len(W_calib)) * len(W_calib)))]
++    self.offset     = np.sort(self.residuals, axis=0)[int(np.ceil((1-alpha) * (1 + 1/len(W_calib)) * len(W_calib))) - 1]
+     self.Y_DR_calib = Y_DR_calib
+ 
+ 
+diff --git a/models/metalearners.py b/models/metalearners.py
+index 9cf7696..2c86853 100644
+--- a/models/metalearners.py
++++ b/models/metalearners.py
+@@ -53,7 +53,7 @@ def conformal_metalearner_experiment(df, metalearner="DR", quantile_regression=T
+     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
+ 
+     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
+-    CATE                   = test_data[['CATE']].values
++    CATE                   = test_data['CATE'].values
+ 
+     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
+     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
+@@ -107,7 +107,7 @@ def dr_cqr_random_forests(df, alpha):
+     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
+ 
+     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
+-    CATE                   = test_data[['CATE']].values
++    CATE                   = test_data['CATE'].values
+ 
+     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
+     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
+@@ -160,7 +160,7 @@ def ipw_cqr_random_forests(df, alpha):
+     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
+ 
+     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
+-    CATE                   = test_data[['CATE']].values
++    CATE                   = test_data['CATE'].values
+ 
+     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
+     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
+@@ -215,7 +215,7 @@ def x_cqr_random_forests(df, alpha):
+     T_hat_DR, T_hat_DR_l, T_hat_DR_u = model.predict(X_test)
+ 
+     True_effects           = test_data[['Y1']].values.reshape((-1,)) - test_data[['Y0']].values.reshape((-1,))
+-    CATE                   = test_data[['CATE']].values
++    CATE                   = test_data['CATE'].values
+ 
+     conditional_coverage   = np.mean((True_effects >= T_hat_DR_l) & (True_effects <= T_hat_DR_u))
+     average_interval_width = np.mean(np.abs(T_hat_DR_u - T_hat_DR_l))
+diff --git a/models/wcp.py b/models/wcp.py
+new file mode 100644
+index 0000000..a3dead0
+--- /dev/null
++++ b/models/wcp.py
+@@ -0,0 +1,58 @@
++"""Weighted conformal prediction (WCP) baselines of Lei & Candes (2021), run through the R package cfcausal.
++
++These are the Naive / Exact / Inexact baselines reported in the paper (previously only in the authors' notebooks).
++"""
++import numpy as np
++from sklearn.model_selection import train_test_split
++import rpy2.robjects.numpy2ri
++from rpy2 import robjects
++from rpy2.robjects.packages import importr
++
++rpy2.robjects.numpy2ri.activate()
++cfcausal = importr("cfcausal")
++
++# Propensity score passed to cfcausal: the true score for synthetic data, logistic regression otherwise
++ps_funcs = {"synthetic": robjects.r('function(Y, X, Xtest, ...) (1 + stats::pbeta(Xtest[, 1], 2, 4)) / 4'),
++            "real":      robjects.r('''function(Y, X, Xtest, ...) {
++                                         data <- data.frame(Y = Y, as.data.frame(X))
++                                         fit  <- glm(Y ~ ., data = data, family = "binomial", ...)
++                                         as.numeric(predict(fit, as.data.frame(Xtest), type = "response"))}''')}
++
++
++def wcp_experiment(df, algo="nest", exact=False, alpha=0.1, test_frac=0.1, data_model="real"):
++
++    if len(df) == 2:
++        train_data, test_data = df
++    else:
++        train_data, test_data = train_test_split(df, test_size=test_frac, random_state=42)
++
++    X, T, Y = train_data.filter(like='X').values, train_data['T'].values.astype(int), train_data['Y'].values
++    X_test  = test_data.filter(like='X').values
++
++    kwargs  = dict(exact=exact) if algo == "nest" else dict()
++    CIfun   = cfcausal.conformalIte(X, robjects.FloatVector(Y), robjects.IntVector(T), alpha=alpha, algo=algo,
++                                    type="CQR", quantiles=robjects.FloatVector([alpha / 2, 1 - alpha / 2]),
++                                    outfun="quantBoosting", useCV=False, psfun=ps_funcs[data_model], **kwargs)
++    CI      = CIfun(X_test)
++    lower_bound, upper_bound = np.asarray(CI.rx2("lower")), np.asarray(CI.rx2("upper"))
++
++    True_effects = test_data['Y1'].values - test_data['Y0'].values
++    CATE         = test_data['CATE'].values
++
++    conditional_coverage   = np.mean((True_effects >= lower_bound) & (True_effects <= upper_bound))
++    average_interval_width = np.mean(upper_bound - lower_bound)
++    PEHE                   = np.sqrt(np.mean((CATE - (upper_bound + lower_bound) / 2) ** 2))
++
++    return conditional_coverage, average_interval_width, PEHE
++
++
++def naive(df, **kwargs):
++    return wcp_experiment(df, algo="naive", **kwargs)
++
++
++def exact_nested(df, **kwargs):
++    return wcp_experiment(df, algo="nest", exact=True, **kwargs)
++
++
++def inexact_nested(df, **kwargs):
++    return wcp_experiment(df, algo="nest", exact=False, **kwargs)
+diff --git a/run_conformal_metalearners.py b/run_conformal_metalearners.py
+index b62ab39..746f98e 100644
+--- a/run_conformal_metalearners.py
++++ b/run_conformal_metalearners.py
+@@ -79,6 +79,11 @@ def run_experiment(alpha=0.1, n=1000, d=10, nexps=10,
+         dataset       = IHDP_data()
+         oracle_width  = None
+     
++    elif experiment_name=="NLSM":
++        
++        dataset       = NLSM_data()
++        oracle_width  = None
++    
+     experiments   = dict.fromkeys(baselines)
+     
+ 
+diff --git a/run_paper_experiments.py b/run_paper_experiments.py
+new file mode 100644
+index 0000000..9eabe5d
+--- /dev/null
++++ b/run_paper_experiments.py
+@@ -0,0 +1,47 @@
++"""Runs the experiments behind Figures 4-5 and Table 3 of the paper; raw results are pickled in results/.
++
++usage: python run_paper_experiments.py {A,B,sweepA,sweepB,IHDP,NLSM} {cm,wcp} [first last]
++"""
++import os, sys, pickle
++import numpy as np
++
++from data.datasets import generate_data, IHDP_data, NLSM_data
++from models.metalearners import conformal_metalearner_experiment, run
++
++ALPHAS = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]
++GAMMA  = {"A": 1, "B": 0}
++
++
++def run_group(dataset, alpha, group, data_model):
++    if group == "cm":
++        return {m: run(dataset, conformal_metalearner_experiment, metalearner=m, alpha=alpha, test_frac=0.1)
++                for m in ["DR", "IPW", "X"]}
++    from models.wcp import naive, exact_nested, inexact_nested
++    return {name: run(dataset, wcp, alpha=alpha, test_frac=0.1, data_model=data_model)
++            for name, wcp in [("Naive", naive), ("Exact", exact_nested), ("Inexact", inexact_nested)]}
++
++
++if __name__ == "__main__":
++    job, group  = sys.argv[1], sys.argv[2]
++    first, last = (int(sys.argv[3]), int(sys.argv[4])) if len(sys.argv) > 4 else (0, None)
++    np.random.seed(2023)
++    if group == "wcp":
++        from rpy2 import robjects
++        robjects.r(f"set.seed({2023 + first})")
++
++    if job in ["A", "B"]:
++        data = generate_data(n=1000, d=10, gamma=GAMMA[job], alpha=0.1, nexps=100)
++        out  = run_group(data[first:last], 0.1, group, "synthetic")
++        out["oracle_width"] = data[0]["width"].loc[0]
++    elif job in ["sweepA", "sweepB"]:
++        data = generate_data(n=1000, d=10, gamma=GAMMA[job[-1]], alpha=0.1, nexps=50)[first:last]
++        out  = {alpha: run_group(data, alpha, group, "synthetic") for alpha in ALPHAS}
++    elif job == "IHDP":
++        train, test = IHDP_data()
++        out  = run_group((train[first:last], test[first:last]), 0.1, group, "real")
++    elif job == "NLSM":
++        out  = run_group(NLSM_data()[first:last], 0.1, group, "real")
++
++    os.makedirs("results", exist_ok=True)
++    with open(f"results/{job}_{group}_{first}_{last}.pkl", "wb") as f:
++        pickle.dump(out, f)
